@@ -1,6 +1,7 @@
 export * from './types';
 export * from './gf256';
 export * from './rs';
+export * from './ldpc';
 export * from './oklab';
 export * from './compression';
 export * from './layout';

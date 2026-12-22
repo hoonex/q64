@@ -115,7 +115,7 @@ function gray2(v: number): number {
  * Linear stops: [0.000, 0.168, 0.480, 1.000] — avoids smartphone HDR highlight roll-off above ~195
  * while giving 45% more dark-level glare margin than [0, 96, 174, 255]!
  */
-const LEVELS_4_OPTICAL = [0, 114, 184, 255] as const;
+export const LEVELS_4_OPTICAL = [0, 114, 184, 255] as const;
 
 /**
  * Max-Chroma 12-Hue-Ring + 3-Neutral + 1-Deep-Emerald Q16 Constellation!
@@ -366,7 +366,60 @@ export function demodulateOptical(
   return { symbol: bestIdx, confidence, dist1: d1, dist2: d2 };
 }
 
-/** The 6 Golden Calibration Anchor colors embedded in every distributed 2x3 Micro-Pilot */
+/**
+ * Exact Max-Log-MAP per-bit Log-Likelihood Ratios (LLRs) for a multi-bit optical constellation (e.g. Q32).
+ * Output `outLlr[bitIdx] > 0` favors bit 0, `< 0` favors bit 1.
+ * Preserves confident bits even when 1 bit of a color symbol sits right on a decision boundary!
+ */
+export function computeMaxLogMapBitLlrs(
+  u: [number, number, number],
+  centers: [number, number, number][],
+  bitsPerCell: number,
+  outLlr: Float32Array,
+  outOffset: number,
+  maskSym: number
+): number {
+  const K = centers.length;
+  let bestD2 = Infinity;
+  let secondD2 = Infinity;
+  const dists2 = new Float64Array(K);
+
+  for (let s = 0; s < K; s++) {
+    const p = centers[s];
+    const d2 = (u[0] - p[0]) ** 2 + (u[1] - p[1]) ** 2 + (u[2] - p[2]) ** 2;
+    dists2[s] = d2;
+    if (d2 < bestD2) {
+      secondD2 = bestD2;
+      bestD2 = d2;
+    } else if (d2 < secondD2) {
+      secondD2 = d2;
+    }
+  }
+
+  for (let b = 0; b < bitsPerCell; b++) {
+    const bitShift = bitsPerCell - 1 - b;
+    let min0 = Infinity;
+    let min1 = Infinity;
+    for (let s = 0; s < K; s++) {
+      const d2 = dists2[s];
+      if ((s >>> bitShift) & 1) {
+        if (d2 < min1) min1 = d2;
+      } else {
+        if (d2 < min0) min0 = d2;
+      }
+    }
+    // Raw LLR > 0 favors physical bit 0; flip sign if mask bit is 1!
+    let llr = min1 - min0;
+    if ((maskSym >>> bitShift) & 1) llr = -llr;
+    outLlr[outOffset + b] = llr;
+  }
+
+  const d1 = Math.sqrt(bestD2);
+  const d2 = Math.sqrt(secondD2);
+  return Math.max(0, Math.min(1, (d2 - d1) / (d2 + 1e-4)));
+}
+
+/** The 6 Golden Calibration Anchor colors embedded in every distributed 4x6 (2x2-per-anchor) Micro-Pilot */
 export const PILOT_ANCHOR_RGB: readonly RGB[] = [
   { r: 0, g: 0, b: 0 },       // 0 Black (glare/stray light floor)
   { r: 255, g: 255, b: 255 }, // 1 White (gain & white balance)

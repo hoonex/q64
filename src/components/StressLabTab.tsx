@@ -485,9 +485,9 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({ sourceFrame }) => {
               </tr>
               <tr className="highlight">
                 <td>Q64 — Q64 동급격자 (176×176)</td>
-                <td className="mono" style={{ color: 'var(--cyan)' }}>64색 3D Gray-QAM 6b/cell</td>
-                <td>분산 2×3 국소 3×4 + 감마</td>
-                <td>Soft-Erasure RS + 2D</td>
+                <td className="mono" style={{ color: 'var(--cyan)' }}>64색 MLC-MSD 6b/cell</td>
+                <td>분산 4×6(2×2) + 채널별 감마</td>
+                <td>MLC Dual IRA-LDPC</td>
                 <td className="mono" style={{ color: 'var(--emerald)' }}>
                   {formatBytes(q64_176.netCapacityBytes)}
                 </td>
@@ -499,9 +499,9 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({ sourceFrame }) => {
               </tr>
               <tr className="highlight">
                 <td>Q64 — Q64 극한 (256×256)</td>
-                <td className="mono" style={{ color: 'var(--cyan)' }}>64색 3D Gray-QAM 6b/cell</td>
-                <td>분산 2×3 국소 3×4 + 메쉬</td>
-                <td>Soft-Erasure RS + 2D</td>
+                <td className="mono" style={{ color: 'var(--cyan)' }}>64색 MLC-MSD 6b/cell</td>
+                <td>분산 4×6(2×2) + 렌즈 메쉬</td>
+                <td>MLC Dual IRA-LDPC</td>
                 <td className="mono" style={{ color: 'var(--emerald)' }}>
                   {formatBytes(q64_256.netCapacityBytes)}
                 </td>

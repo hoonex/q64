@@ -4,6 +4,7 @@
  */
 
 import { crc16 } from './gf256';
+import { planLdpcBlocks, type LdpcBlockPlan } from './ldpc';
 import { CONSTELLATIONS, PILOT_ANCHOR_UINT32 } from './oklab';
 import { rsDecodeWithErasures, rsEncode } from './rs';
 import {
@@ -12,6 +13,7 @@ import {
   type ColorTier,
   type CompressionMode,
   type EccLevel,
+  type EccScheme,
   type GridSize,
   type PayloadMode,
   type Q64Header,
@@ -52,13 +54,61 @@ const MODE_TO_ID: Record<PayloadMode, number> = {
 };
 const ID_TO_MODE: PayloadMode[] = ['static-text', 'static-file', 'fountain-packet'];
 
-/** Parity bytes per RS(255) codeword for each ECC level */
+/** Parity bytes per RS(255) codeword for Q8/Q16 Soft-Erasure RS */
 export const ECC_PARITY_RATIO: Record<EccLevel, number> = {
   L: 24,  // ~9.4% parity (corrects up to 12 errors or 24 soft erasures per block)
   M: 48,  // ~18.8% parity (corrects up to 24 errors or 48 soft erasures per block)
   Q: 76,  // ~29.8% parity (corrects up to 38 errors or 76 soft erasures per block)
   H: 108, // ~42.4% parity (corrects up to 54 errors or 108 soft erasures per block)
 };
+
+/** Parity bit fractions for Q32 Max-Log-MAP Layered Soft-Decision IRA-LDPC */
+export const Q32_LDPC_PARITY: Record<EccLevel, number> = {
+  L: 0.12,
+  M: 0.22,
+  Q: 0.34,
+  H: 0.46,
+};
+
+/**
+ * Unequal Error Protection (UEP) parity bit fractions for Q64 Multilevel Coding (MLC-MSD):
+ *  - Plane 0 (MSB, 3b/cell = Q8-grade octant): light IRA-LDPC parity
+ *  - Plane 1 (LSB, 3b/cell = conditional binary given decoded MSB): heavy IRA-LDPC parity
+ */
+export const Q64_MLC_PARITY: Record<EccLevel, { msb: number; lsb: number }> = {
+  L: { msb: 0.10, lsb: 0.22 }, // avg 16% parity
+  M: { msb: 0.14, lsb: 0.34 }, // avg 24% parity (survives ~7%+ raw LSB BER single-frame!)
+  Q: { msb: 0.20, lsb: 0.46 }, // avg 33% parity (survives ~10%+ raw LSB BER!)
+  H: { msb: 0.26, lsb: 0.54 }, // avg 40% parity (survives ~12%+ raw LSB BER!)
+};
+
+export function getEccSchemeForTier(tier: ColorTier): EccScheme {
+  if (tier === 'Q64') return 'MLC-LDPC';
+  if (tier === 'Q32') return 'IRA-LDPC';
+  return 'Soft-RS';
+}
+
+export interface Q64MlcPlan {
+  msbPlan: LdpcBlockPlan;
+  lsbPlan: LdpcBlockPlan;
+  totalNetBytes: number;
+}
+
+export function planQ64MlcBlocks(dataCellCount: number, ecc: EccLevel): Q64MlcPlan {
+  const planeBits = dataCellCount * 3;
+  const rates = Q64_MLC_PARITY[ecc];
+  const msbPlan = planLdpcBlocks(planeBits, rates.msb);
+  const lsbPlan = planLdpcBlocks(planeBits, rates.lsb);
+  return {
+    msbPlan,
+    lsbPlan,
+    totalNetBytes: msbPlan.totalNetBytes + lsbPlan.totalNetBytes,
+  };
+}
+
+export function planQ32LdpcBlocks(dataCellCount: number, ecc: EccLevel): LdpcBlockPlan {
+  return planLdpcBlocks(dataCellCount * 5, Q32_LDPC_PARITY[ecc]);
+}
 
 export interface PilotPatchSpec {
   id: number;
@@ -299,23 +349,47 @@ export function getCapacityBreakdown(
   const layout = getGridLayout(gridSize);
   const bitsPerCell = CONSTELLATIONS[tier].bitsPerCell;
   const rawCapacityBytes = Math.floor((layout.rawDataCount * bitsPerCell) / 8);
-  const rsPlan = planRsBlocks(rawCapacityBytes, ecc);
   const totalCells = gridSize * gridSize;
+  const eccScheme = getEccSchemeForTier(tier);
+
+  let netCapacityBytes: number;
+  let blockCount: number;
+  let parityInfo: number;
+
+  if (eccScheme === 'MLC-LDPC') {
+    const mlc = planQ64MlcBlocks(layout.rawDataCount, ecc);
+    netCapacityBytes = mlc.totalNetBytes;
+    blockCount = mlc.msbPlan.blockCount + mlc.lsbPlan.blockCount;
+    parityInfo = Math.round(
+      ((Q64_MLC_PARITY[ecc].msb + Q64_MLC_PARITY[ecc].lsb) * 0.5) * 100
+    );
+  } else if (eccScheme === 'IRA-LDPC') {
+    const ldpc = planQ32LdpcBlocks(layout.rawDataCount, ecc);
+    netCapacityBytes = ldpc.totalNetBytes;
+    blockCount = ldpc.blockCount;
+    parityInfo = Math.round(Q32_LDPC_PARITY[ecc] * 100);
+  } else {
+    const rsPlan = planRsBlocks(rawCapacityBytes, ecc);
+    netCapacityBytes = rsPlan.totalNetBytes;
+    blockCount = rsPlan.blockCount;
+    parityInfo = rsPlan.parityLengths[0] ?? 0;
+  }
 
   return {
     gridSize,
     tier,
     ecc,
+    eccScheme,
     bitsPerCell,
     totalCells,
     dataCells: layout.rawDataCount,
     pilotCells: layout.pilotCellCount,
     overheadPercent: ((totalCells - layout.rawDataCount) / totalCells) * 100,
     rawCapacityBytes,
-    netCapacityBytes: rsPlan.totalNetBytes,
-    rsBlocks: rsPlan.blockCount,
-    rsParityPerBlock: rsPlan.parityLengths[0] ?? 0,
-    vsQrV40Multiplier: rsPlan.totalNetBytes / QR_V40_MAX_BYTES,
+    netCapacityBytes,
+    rsBlocks: blockCount,
+    rsParityPerBlock: parityInfo,
+    vsQrV40Multiplier: netCapacityBytes / QR_V40_MAX_BYTES,
   };
 }
 

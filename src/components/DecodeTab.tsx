@@ -51,6 +51,7 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
     lockedBlocks: number;
     totalBlocks: number;
     snrGainDb: number;
+    msbLocked: boolean;
   } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -413,10 +414,11 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
           <div className="cap-card">
             <div className="cap-top">
               <span className="panel-title" style={{ fontSize: 12.5 }}>
-                멀티프레임 광학 누적 중 ({fusionProgress.frames}프레임 · +{fusionProgress.snrGainDb.toFixed(1)} dB)
+                멀티프레임 LLR 광학 누적 ({fusionProgress.frames}프레임 · +{fusionProgress.snrGainDb.toFixed(1)} dB)
               </span>
               <span className="mono-val">
-                {fusionProgress.lockedBlocks} / {fusionProgress.totalBlocks} RS 블록 잠금
+                {fusionProgress.msbLocked ? 'MSB✓ · ' : ''}
+                {fusionProgress.lockedBlocks} / {fusionProgress.totalBlocks} 블록 잠금
               </span>
             </div>
             <div className="cap-track">

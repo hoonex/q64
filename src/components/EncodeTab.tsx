@@ -43,6 +43,79 @@ interface EncodeTabProps {
   onSendToStream: (file: { bytes: Uint8Array; filename: string; mimeType: string }) => void;
 }
 
+/** Approximate ISO/IEC 18004 QR Code binary capacity (ECC-L) at the same N x N module grid size */
+function approxSameGridQrBytes(gridSize: GridSize): number {
+  const table: Record<GridSize, number> = {
+    48: 154,
+    64: 321,
+    80: 520,
+    96: 785,
+    112: 1110,
+    128: 1500,
+    144: 1920,
+    160: 2420,
+    176: 2953,
+    192: 2953,
+    208: 2953,
+    224: 2953,
+    256: 2953,
+  };
+  return table[gridSize];
+}
+
+/** Synthesizes a real ~6.5 KB colorful JPEG image that CANNOT fit in any standard QR code (max 2.95 KB)! */
+function createEmbeddedDemoJpeg(): { bytes: Uint8Array; filename: string; mimeType: string } {
+  const c = document.createElement('canvas');
+  c.width = 180;
+  c.height = 135;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 180, 135);
+  grad.addColorStop(0, '#0f172a');
+  grad.addColorStop(0.45, '#1d4ed8');
+  grad.addColorStop(0.75, '#ec4899');
+  grad.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 180, 135);
+
+  // Crisp sunset mountains + sun + Q64 emblem
+  ctx.fillStyle = '#fde047';
+  ctx.beginPath();
+  ctx.arc(132, 42, 22, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#1e1b4b';
+  ctx.beginPath();
+  ctx.moveTo(0, 135);
+  ctx.lineTo(48, 62);
+  ctx.lineTo(96, 108);
+  ctx.lineTo(138, 72);
+  ctx.lineTo(180, 118);
+  ctx.lineTo(180, 135);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('Q64 PHOTO', 14, 30);
+  ctx.font = '11px monospace';
+  ctx.fillText('7KB JPEG · QR IMPOSSIBLE', 14, 48);
+
+  // Add subtle starry speckles so JPEG stays authentically ~6.5-7.5 KB incompressible!
+  for (let i = 0; i < 160; i++) {
+    const x = (i * 73 + 19) % 180;
+    const y = (i * 41 + 7) % 135;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.55)' : 'rgba(56,189,248,0.45)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const dataUrl = c.toDataURL('image/jpeg', 0.86);
+  const b64 = dataUrl.split(',')[1];
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, filename: 'q64-offline-photo.jpg', mimeType: 'image/jpeg' };
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
@@ -264,6 +337,23 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
             <span className="mono-dim">기존 QR v40 상한: 2.95 KB</span>
           </div>
           <div className="preset-row">
+            <button
+              type="button"
+              className="preset-chip"
+              style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#a7f3d0' }}
+              onClick={() => {
+                const photo = createEmbeddedDemoJpeg();
+                setLoadedFile(photo);
+                setInputMode('file');
+                setGridMode('auto');
+                setCompression('auto');
+              }}
+            >
+              <span>실제 컬러 사진 (~7 KB · QR 불가!)</span>
+              <span className="chip-tag" style={{ background: 'var(--emerald-dim)', color: 'var(--emerald)' }}>
+                JPEG
+              </span>
+            </button>
             {SHOWCASE_PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -341,10 +431,10 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
           <div className="seg-group">
             {(
               [
-                ['Q8', '8색 · 3b', '인쇄/원거리'],
-                ['Q16', '16색 · 4b', '카메라 실전'],
-                ['Q32', '32색 · 5b', 'FCC 고밀도'],
-                ['Q64', '64색 · 6b', '최대 3D QAM'],
+                ['Q8', '8색 · Soft-RS', '초고속'],
+                ['Q16', '16색 · Soft-RS', '카메라 추천'],
+                ['Q32', '32색 · LDPC', '5b 고밀도'],
+                ['Q64', '64색 · MLC-LDPC', '6b 최대용량'],
               ] as const
             ).map(([t, sub, hint]) => (
               <button
@@ -478,7 +568,7 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
             </div>
             <div className="panel-sub">
               {frame
-                ? `${frame.header.tier} · ${frame.gridSize}×${frame.gridSize} 격자 · RS-${frame.header.ecc} · 파일럿 ${getGridLayout(frame.gridSize).pilots.length}개`
+                ? `${frame.header.tier} · ${frame.gridSize}×${frame.gridSize} 격자 · ${frame.capacity.eccScheme}-${frame.header.ecc} · 파일럿 ${getGridLayout(frame.gridSize).pilots.length}개`
                 : '설정을 조정하거나 파운틴 스트림으로 전환하세요'}
             </div>
           </div>
@@ -526,18 +616,20 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
             <div className="cap-card">
               <div className="cap-top">
                 <div>
-                  <div className="metric-k">단일 프레임 순수 용량 vs QR v40 (2.95 KB)</div>
+                  <div className="metric-k">
+                    동일 격자({frame.gridSize}×{frame.gridSize}) QR ({formatBytes(approxSameGridQrBytes(frame.gridSize))}) 대비 순수 용량
+                  </div>
                   <div className="cap-big">
                     {formatBytes(frame.capacity.netCapacityBytes)}{' '}
                     <span style={{ fontSize: 13, color: 'var(--cyan)' }}>
-                      ({frame.capacity.vsQrV40Multiplier.toFixed(1)}× QR v40)
+                      ({(frame.capacity.netCapacityBytes / approxSameGridQrBytes(frame.gridSize)).toFixed(1)}× 동일크기 QR)
                     </span>
                   </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <div className="metric-k">실효 수록량 (압축 포함)</div>
-                  <div className="mono" style={{ fontSize: 13.5, fontWeight: 700 }}>
-                    {formatBytes(frame.rawInputBytes)} ({effectiveQrMult.toFixed(1)}× QR)
+                  <div className="metric-k">실효 수록량 vs QR 최대치(v40, 2.95 KB)</div>
+                  <div className="mono" style={{ fontSize: 13.5, fontWeight: 700, color: effectiveQrMult >= 1 ? 'var(--emerald)' : 'var(--text)' }}>
+                    {formatBytes(frame.rawInputBytes)} ({effectiveQrMult.toFixed(1)}× QR v40)
                   </div>
                 </div>
               </div>
@@ -572,9 +664,9 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
                 <span className="metric-v cyan">{frame.capacity.dataCells.toLocaleString()}</span>
               </div>
               <div className="metric-tile">
-                <span className="metric-k">RS 블록 / 패리티</span>
+                <span className="metric-k">ECC 엔진 / 블록</span>
                 <span className="metric-v">
-                  {frame.capacity.rsBlocks}블록 · {frame.capacity.rsParityPerBlock}B
+                  {frame.capacity.eccScheme} · {frame.capacity.rsBlocks}블록
                 </span>
               </div>
               <div className="metric-tile">

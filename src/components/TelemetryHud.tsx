@@ -244,15 +244,20 @@ export const TelemetryHud: React.FC<TelemetryHudProps> = ({
           </span>
         </div>
         <div className="stat-pill">
-          <span className="stat-label">RS 블록 / 오류</span>
+          <span className="stat-label">{telemetry.eccScheme} 블록 / 복구</span>
           <span className="stat-val">
-            {telemetry.rsBlocksRecovered}/{telemetry.rsBlocksTotal} · {telemetry.rsErrorsCorrected}B
+            {telemetry.rsBlocksRecovered}/{telemetry.rsBlocksTotal} · {telemetry.rsErrorsCorrected}
+            {telemetry.eccScheme === 'Soft-RS' ? 'B' : 'bit'}
           </span>
         </div>
         <div className="stat-pill">
-          <span className="stat-label">Soft-Erasure / 보정</span>
-          <span className={`stat-val ${telemetry.softErasureTriggered || telemetry.adaptiveEqualizerUsed ? 'accent' : ''}`}>
-            {telemetry.rsErasuresCorrected}B
+          <span className="stat-label">
+            {telemetry.eccScheme === 'Soft-RS' ? 'Soft-Erasure / 보정' : 'LDPC 반복 / 보정'}
+          </span>
+          <span className={`stat-val ${telemetry.softErasureTriggered || telemetry.adaptiveEqualizerUsed || telemetry.ldpcIterations > 0 ? 'accent' : ''}`}>
+            {telemetry.eccScheme === 'Soft-RS'
+              ? `${telemetry.rsErasuresCorrected}B`
+              : `${telemetry.ldpcIterations} iter${telemetry.msbPlaneLocked ? ' · MSB✓' : ''}`}
             {telemetry.adaptiveEqualizerUsed ? ' · EQ' : ''}
             {telemetry.deconvolutionUsed ? ' · 2D' : ''}
             {telemetry.temporalFramesFused > 1 ? ` · ${telemetry.temporalFramesFused}F` : ''}

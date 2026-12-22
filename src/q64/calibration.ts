@@ -26,7 +26,7 @@ export type CellSampler = (gridRow: number, gridCol: number) => RGB;
 
 export interface LocalColorTransform {
   pilot: PilotPatchSpec;
-  gamma: number;
+  gamma: [number, number, number];
   /** 4x3 inverse color matrix W mapping [obsLinR, obsLinG, obsLinB, 1] -> [trueLinR, trueLinG, trueLinB] */
   matrix4x3: Float64Array; // length 12: row-major 4 rows x 3 cols
   shiftX: number;
@@ -89,10 +89,10 @@ function solve4x4(A: Float64Array, b: Float64Array): Float64Array | null {
   return new Float64Array([M[4], M[9], M[14], M[19]]);
 }
 
-function applyGammaLinear(rgb: RGB, gamma: number): [number, number, number] {
-  const r = Math.pow(Math.max(0, Math.min(1, rgb.r / 255)), gamma);
-  const g = Math.pow(Math.max(0, Math.min(1, rgb.g / 255)), gamma);
-  const b = Math.pow(Math.max(0, Math.min(1, rgb.b / 255)), gamma);
+function applyGammaLinear(rgb: RGB, gamma: [number, number, number]): [number, number, number] {
+  const r = Math.pow(Math.max(0, Math.min(1, rgb.r / 255)), gamma[0]);
+  const g = Math.pow(Math.max(0, Math.min(1, rgb.g / 255)), gamma[1]);
+  const b = Math.pow(Math.max(0, Math.min(1, rgb.b / 255)), gamma[2]);
   return [r, g, b];
 }
 
@@ -119,7 +119,7 @@ function makeIdentityTransform(pilot: PilotPatchSpec): LocalColorTransform {
   ]);
   return {
     pilot,
-    gamma: 2.2,
+    gamma: [2.2, 2.2, 2.2],
     matrix4x3: W,
     shiftX: 0,
     shiftY: 0,
@@ -132,20 +132,15 @@ function makeIdentityTransform(pilot: PilotPatchSpec): LocalColorTransform {
 }
 
 /**
- * Estimates effective tone gamma from a single pilot patch's neutral ramp [Black, MidGray, White].
- * Returns null if White is highlight-clipped (>= 250), because clipped highlights bias gamma upward!
+ * Estimates independent per-channel tone gamma [gammaR, gammaG, gammaB] from a pilot's neutral ramp [K, W, G50].
+ * Straightens smartphone Blue-Light Filter, TrueTone, and OLED channel-specific tone curves!
  */
-function estimatePatchGamma(obs: RGB[]): number | null {
-  const blackLum = luma(obs[0]);
-  const whiteLum = luma(obs[1]);
-  const midLum = luma(obs[2]);
-  const contrast = whiteLum - blackLum;
-  if (contrast <= 40 || whiteLum >= 250) return null;
-
+function estimateChannelGamma(blackV: number, midV: number, whiteV: number): number | null {
+  if (whiteV - blackV <= 40 || whiteV >= 250) return null;
   const idealMidLinear = PILOT_ANCHOR_LINEAR[2][0];
-  const sb = Math.max(0.004, Math.min(0.92, blackLum / 255));
-  const sm = Math.max(sb + 0.01, Math.min(0.96, midLum / 255));
-  const sw = Math.max(sm + 0.01, Math.min(0.995, whiteLum / 255));
+  const sb = Math.max(0.004, Math.min(0.92, blackV / 255));
+  const sm = Math.max(sb + 0.01, Math.min(0.96, midV / 255));
+  const sw = Math.max(sm + 0.01, Math.min(0.995, whiteV / 255));
 
   const evalRatio = (g: number) => {
     const yb = Math.pow(sb, g);
@@ -167,7 +162,7 @@ function estimatePatchGamma(obs: RGB[]): number | null {
 }
 
 /**
- * Fits local 3x4 inverse affine color matrix W from the 6 observed anchor samples using the clean global gamma.
+ * Fits local 3x4 inverse affine color matrix W from the 6 observed anchor samples using per-channel global gamma.
  * Downweights highlight-clipped anchors (White >= 252 under glare) so local affine inversion never skews!
  */
 function fitLocalPatchTransform(
@@ -175,7 +170,7 @@ function fitLocalPatchTransform(
   obs: RGB[],
   shiftX: number,
   shiftY: number,
-  gamma: number
+  gamma: [number, number, number]
 ): LocalColorTransform {
   const blackLum = luma(obs[0]);
   const whiteLum = luma(obs[1]);
@@ -425,25 +420,38 @@ export function buildCalibrationField(
   const patches: LocalColorTransform[] = [];
   const healthyPatches: LocalColorTransform[] = [];
 
-  // Stage 1: Sample all micro-pilots with sub-pixel zero-crossing registration & gather unclipped gamma estimates
+  // Stage 1: Sample all micro-pilots with sub-pixel zero-crossing registration & gather per-channel unclipped gammas
   const rawSamples: { pilot: PilotPatchSpec; obs: RGB[]; shiftX: number; shiftY: number }[] = [];
-  const gammas: number[] = [];
+  const gammasR: number[] = [];
+  const gammasG: number[] = [];
+  const gammasB: number[] = [];
 
   for (const pilot of layout.pilots) {
     const s = samplePilotWithMicroRegistration(pilot, sampler, enableSubpixelRefinement);
     rawSamples.push({ pilot, ...s });
-    const g = estimatePatchGamma(s.obs);
-    if (g !== null) gammas.push(g);
+    const gr = estimateChannelGamma(s.obs[0].r, s.obs[2].r, s.obs[1].r);
+    const gg = estimateChannelGamma(s.obs[0].g, s.obs[2].g, s.obs[1].g);
+    const gb = estimateChannelGamma(s.obs[0].b, s.obs[2].b, s.obs[1].b);
+    if (gr !== null) gammasR.push(gr);
+    if (gg !== null) gammasG.push(gg);
+    if (gb !== null) gammasB.push(gb);
   }
 
-  // Sensor/display gamma is a global frame property: use median across unclipped patches (immune to glare clipping!)
-  let globalGamma = 2.2;
-  if (gammas.length > 0) {
-    gammas.sort((a, b) => a - b);
-    globalGamma = gammas[Math.floor(gammas.length / 2)];
-  }
+  const medianOf = (arr: number[], fallback: number): number => {
+    if (arr.length === 0) return fallback;
+    arr.sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)];
+  };
 
-  // Stage 2: Fit local spatially-varying 3x4 affine color inverse matrices using clean globalGamma
+  // Sensor/display tone curve is globally uniform per channel: independent median [gR, gG, gB]
+  const gG = medianOf(gammasG, 2.2);
+  const globalGamma: [number, number, number] = [
+    medianOf(gammasR, gG),
+    gG,
+    medianOf(gammasB, gG),
+  ];
+
+  // Stage 2: Fit local spatially-varying 3x4 affine color inverse matrices using clean per-channel globalGamma
   for (const s of rawSamples) {
     const patch = fitLocalPatchTransform(s.pilot, s.obs, s.shiftX, s.shiftY, globalGamma);
     patches.push(patch);
@@ -479,16 +487,20 @@ export function buildCalibrationField(
 
   if (filteredHealthy.length > 0) {
     const avgW = new Float64Array(12);
-    let avgGamma = 0;
+    const avgG: [number, number, number] = [0, 0, 0];
     for (const p of filteredHealthy) {
-      avgGamma += p.gamma;
+      avgG[0] += p.gamma[0];
+      avgG[1] += p.gamma[1];
+      avgG[2] += p.gamma[2];
       for (let i = 0; i < 12; i++) avgW[i] += p.matrix4x3[i];
     }
-    avgGamma /= filteredHealthy.length;
+    avgG[0] /= filteredHealthy.length;
+    avgG[1] /= filteredHealthy.length;
+    avgG[2] /= filteredHealthy.length;
     for (let i = 0; i < 12; i++) avgW[i] /= filteredHealthy.length;
     globalFallback = {
       ...makeIdentityTransform(dummyPilot),
-      gamma: avgGamma,
+      gamma: avgG,
       matrix4x3: avgW,
     };
   }
@@ -537,7 +549,9 @@ export function calibrateCellColor(
   let sumW = 0;
   let shiftX = 0;
   let shiftY = 0;
-  let gamma = 0;
+  let gammaR = 0;
+  let gammaG = 0;
+  let gammaB = 0;
   const W = new Float64Array(12);
   const smoothingSq = 10; // Tight local tracking of wide-angle lens barrel distortion + local glare peaks
 
@@ -551,7 +565,9 @@ export function calibrateCellColor(
     sumW += w;
     shiftX += w * p.shiftX;
     shiftY += w * p.shiftY;
-    gamma += w * p.gamma;
+    gammaR += w * p.gamma[0];
+    gammaG += w * p.gamma[1];
+    gammaB += w * p.gamma[2];
     const m = p.matrix4x3;
     for (let k = 0; k < 12; k++) {
       W[k] += w * m[k];
@@ -561,7 +577,7 @@ export function calibrateCellColor(
   const invSum = 1 / sumW;
   shiftX *= invSum;
   shiftY *= invSum;
-  gamma *= invSum;
+  const gammaVec: [number, number, number] = [gammaR * invSum, gammaG * invSum, gammaB * invSum];
   for (let k = 0; k < 12; k++) W[k] *= invSum;
 
   const observed = sampler(gridRow + 0.5 + shiftY, gridCol + 0.5 + shiftX);
@@ -570,7 +586,7 @@ export function calibrateCellColor(
     srgbToLinear(observed.g),
     srgbToLinear(observed.b)
   );
-  const obsLin = applyGammaLinear(observed, gamma);
+  const obsLin = applyGammaLinear(observed, gammaVec);
   const calLin = applyMatrix4x3(obsLin, W);
   const calibratedLab = linearRgbToOklab(calLin[0], calLin[1], calLin[2]);
 

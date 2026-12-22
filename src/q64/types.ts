@@ -50,10 +50,13 @@ export interface EncodeOptions {
   mimeType?: string;
 }
 
+export type EccScheme = 'Soft-RS' | 'IRA-LDPC' | 'MLC-LDPC';
+
 export interface CapacityBreakdown {
   gridSize: GridSize;
   tier: ColorTier;
   ecc: EccLevel;
+  eccScheme: EccScheme;
   bitsPerCell: number;
   totalCells: number;
   dataCells: number;
@@ -120,10 +123,13 @@ export interface DecodeTelemetry {
   /** Per-cell confidence (0..1) on the gridSize x gridSize grid for HUD heatmap */
   confidenceMap: Float32Array;
   avgConfidence: number;
+  eccScheme: EccScheme;
   rsBlocksTotal: number;
   rsBlocksRecovered: number;
   rsErrorsCorrected: number;
   rsErasuresCorrected: number;
+  ldpcIterations: number;
+  msbPlaneLocked?: boolean;
   softErasureTriggered: boolean;
   adaptiveEqualizerUsed: boolean;
   deconvolutionUsed: boolean;
