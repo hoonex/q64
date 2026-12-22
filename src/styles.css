@@ -487,6 +487,12 @@ select.select-input:focus {
   overflow: hidden;
 }
 
+.stage-box.ae-safe {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  padding: 24px;
+}
+
 .q64-canvas {
   max-width: 100%;
   max-height: 460px;
@@ -909,6 +915,61 @@ select.select-input:focus {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 760px) {
+  .video-stage {
+    aspect-ratio: 3 / 4;
+  }
+}
+
+/* Bright AE-Safe Fullscreen Scan Lightbox */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lightbox-card {
+  width: min(860px, 100%);
+  max-height: 95vh;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+  padding: 16px 20px 22px;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  padding: 10px;
+}
+
+.lightbox-canvas {
+  max-width: 100%;
+  max-height: 76vh;
+  width: auto;
+  height: auto;
+  image-rendering: pixelated;
 }
 
 .video-stage video,

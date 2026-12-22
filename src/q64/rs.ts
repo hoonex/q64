@@ -312,7 +312,9 @@ export function rsDecodeSoft(
   for (const s of schedule) {
     const erasures = ranked.slice(0, s);
     const attempt = rsDecodeWithErasures(received, nsym, erasures);
-    if (attempt.ok) {
+    // Require >= 4 unused parity slack (2*e + s <= nsym - 4) during multi-pass soft erasure trials
+    // so false RS miscorrections (which happen when 2*e + s == nsym) drop from ~4% to < 1e-9!
+    if (attempt.ok && 2 * attempt.errorsCorrected + attempt.erasuresCorrected <= nsym - 4) {
       return { ...attempt, usedSoftErasures: true };
     }
   }

@@ -14,6 +14,7 @@ import {
 import {
   decodeQ64ImageData,
   FountainDecoder,
+  StaticOpticalFusion,
   type DecodeResult,
   type FountainDecodeStatus,
   type RawImage,
@@ -40,9 +41,17 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
   const [dragging, setDragging] = useState(false);
   const [sandboxHtml, setSandboxHtml] = useState<string | null>(null);
 
-  // Live Fountain Stream Receiver state when scanning animated Q64 codes via camera!
+  // Live Fountain Stream Receiver state & Multi-Frame Static Optical Fusion engine
   const fountainDecoderRef = useRef<FountainDecoder | null>(null);
   const [fountainStatus, setFountainStatus] = useState<FountainDecodeStatus | null>(null);
+  const staticFusionRef = useRef<StaticOpticalFusion>(new StaticOpticalFusion());
+  const [fusionProgress, setFusionProgress] = useState<{
+    active: boolean;
+    frames: number;
+    lockedBlocks: number;
+    totalBlocks: number;
+    snrGainDb: number;
+  } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -75,9 +84,17 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
     }
   };
 
-  const processRawImage = useCallback((raw: RawImage, drawToPreview = true) => {
-    const res = decodeQ64ImageData(raw);
+  const processRawImage = useCallback((raw: RawImage, drawToPreview = true, useFusion = false) => {
+    const res = useFusion
+      ? staticFusionRef.current.processFrame(raw)
+      : decodeQ64ImageData(raw);
     setDecodeResult(res);
+    if (useFusion) {
+      const fp = staticFusionRef.current.getProgress();
+      setFusionProgress(fp.active ? fp : null);
+    } else {
+      setFusionProgress(null);
+    }
 
     if (res.ok && res.payload?.kind === 'fountain-packet') {
       const pkt = res.payload;
@@ -149,15 +166,28 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
     setCameraError(null);
     fountainDecoderRef.current = null;
     setFountainStatus(null);
+    staticFusionRef.current.reset();
+    setFusionProgress(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
         audio: false,
       });
+      // Request continuous autofocus where supported (Android Chrome)
+      const track = stream.getVideoTracks()[0];
+      if (track && 'applyConstraints' in track) {
+        try {
+          await track.applyConstraints({
+            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+          });
+        } catch {
+          // Ignore unsupported browser constraint
+        }
+      }
       streamRef.current = stream;
       setCameraActive(true);
       requestAnimationFrame(() => {
@@ -173,7 +203,7 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
     }
   };
 
-  // Real-time camera frame decoding loop (throttled cleanly to ~8-10 scans/sec)
+  // Real-time 1080p native camera scan loop with Two-Stage Vision + Multi-Frame Static Optical Fusion!
   useEffect(() => {
     if (!cameraActive) return;
     let lastScan = 0;
@@ -185,9 +215,10 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
       const cap = captureCanvasRef.current;
       const ov = overlayRef.current;
 
-      if (video && cap && ov && video.readyState >= 2 && now - lastScan >= 120) {
+      if (video && cap && ov && video.readyState >= 2 && now - lastScan >= 130) {
         lastScan = now;
-        const maxDim = 760;
+        // Preserve full native sharpness up to 1600px (vision.ts downscales ONLY finder detection!)
+        const maxDim = 1600;
         const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
         const w = Math.max(160, Math.round(video.videoWidth * scale));
         const h = Math.max(120, Math.round(video.videoHeight * scale));
@@ -201,7 +232,7 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
         if (cctx && octx) {
           cctx.drawImage(video, 0, 0, w, h);
           const imgData = cctx.getImageData(0, 0, w, h);
-          const res = processRawImage({ data: imgData.data, width: w, height: h }, false);
+          const res = processRawImage({ data: imgData.data, width: w, height: h }, false, true);
           octx.clearRect(0, 0, w, h);
           if (res.telemetry?.detectedCorners) {
             drawCornersOnCanvas(ov, res.telemetry.detectedCorners, res.ok);
@@ -209,7 +240,18 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
           // If static code decoded cleanly, stop scanning automatically!
           if (res.ok && res.payload?.kind !== 'fountain-packet') {
             stopCamera();
-            processRawImage({ data: imgData.data, width: w, height: h }, true);
+            if (previewCanvasRef.current) {
+              const pCanvas = previewCanvasRef.current;
+              pCanvas.width = w;
+              pCanvas.height = h;
+              const pctx = pCanvas.getContext('2d');
+              if (pctx) {
+                pctx.putImageData(imgData, 0, 0);
+                if (res.telemetry?.detectedCorners) {
+                  drawCornersOnCanvas(pCanvas, res.telemetry.detectedCorners, true);
+                }
+              }
+            }
             return;
           }
         }
@@ -364,6 +406,34 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
               )}
             </div>
           </>
+        )}
+
+        {/* Multi-Frame Static Optical Fusion HUD during live camera scan */}
+        {cameraActive && fusionProgress && fusionProgress.active && !decodeResult?.ok && (
+          <div className="cap-card">
+            <div className="cap-top">
+              <span className="panel-title" style={{ fontSize: 12.5 }}>
+                멀티프레임 광학 누적 중 ({fusionProgress.frames}프레임 · +{fusionProgress.snrGainDb.toFixed(1)} dB)
+              </span>
+              <span className="mono-val">
+                {fusionProgress.lockedBlocks} / {fusionProgress.totalBlocks} RS 블록 잠금
+              </span>
+            </div>
+            <div className="cap-track">
+              <div
+                className="cap-fill"
+                style={{
+                  width: `${Math.max(
+                    6,
+                    (fusionProgress.lockedBlocks / Math.max(1, fusionProgress.totalBlocks)) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="mono-dim">
+              손을 잠깐만 고정하세요 — 복구된 RS 블록을 프레임마다 누적 잠금하고 모니터 모아레를 상쇄 중입니다.
+            </div>
+          </div>
         )}
 
         {/* Live Fountain Stream Receiver Progress when scanning multi-frame stream */}

@@ -16,6 +16,7 @@ import {
   rsDecodeSoft,
   rsDecodeWithErasures,
   rsEncode,
+  StaticOpticalFusion,
   STRESS_PRESETS,
   type RawImage,
 } from './index';
@@ -322,6 +323,33 @@ describe('Q64 Showcase & Extreme Single-Frame Breakthrough', () => {
     expect(decoded.ok, `36KB single-frame decode failed: ${decoded.error}`).toBe(true);
     if (decoded.payload?.kind === 'file') {
       expect(decoded.payload.bytes).toEqual(bigRandom);
+    }
+  });
+
+  it('recovers heavily-noised Q64 via StaticOpticalFusion multi-frame coherent accumulation', () => {
+    const text = 'Multi-frame temporal fusion & 2D deconvolution real-camera verification! '.repeat(22);
+    const frame = encodeStaticText(text, { tier: 'Q64', ecc: 'M', gridSize: 64 });
+    const clean = renderQ64ToImageData(frame, 8, 5);
+
+    const heavyNoiseParams = {
+      ...STRESS_PRESETS.find((p) => p.id === 'phone-screen')!.params,
+      blurSigma: 1.35,
+      sensorNoise: 18,
+      spotlightGlare: 0.25,
+      rgbCrosstalk: 0.16,
+    };
+
+    const fusion = new StaticOpticalFusion();
+    let finalRes = null;
+    for (let f = 0; f < 6; f++) {
+      const noisyFrame = applyOpticalChannelStress(clean, heavyNoiseParams, 1000 + f * 97);
+      finalRes = fusion.processFrame(noisyFrame);
+      if (finalRes.ok) break;
+    }
+
+    expect(finalRes?.ok, `StaticOpticalFusion failed: ${finalRes?.error}`).toBe(true);
+    if (finalRes?.payload?.kind === 'text') {
+      expect(finalRes.payload.text).toBe(text);
     }
   });
 });

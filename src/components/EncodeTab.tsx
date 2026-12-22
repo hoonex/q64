@@ -5,10 +5,12 @@ import {
   FileUp,
   FlaskConical,
   Layers,
+  Maximize2,
   Radio,
   ScanLine,
   Sparkles,
   Type,
+  X,
 } from 'lucide-react';
 import { SHOWCASE_PRESETS } from '../data/presets';
 import {
@@ -66,9 +68,11 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
   const [gridMode, setGridMode] = useState<GridSize | 'auto'>('auto');
   const [compression, setCompression] = useState<CompressionMode>('auto');
   const [showXray, setShowXray] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lightboxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const encodeOutcome = useMemo<{
@@ -147,7 +151,10 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
         }
       }
     }
-  }, [frame, showXray]);
+    if (lightboxOpen && lightboxCanvasRef.current && frame) {
+      renderQ64ToCanvas(frame, lightboxCanvasRef.current, Math.max(760, frame.gridSize * 8), 5);
+    }
+  }, [frame, showXray, lightboxOpen]);
 
   const handleFilePick = async (file: File) => {
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -476,17 +483,27 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
             </div>
           </div>
           {frame && (
-            <button
-              type="button"
-              className={`btn btn-sm ${showXray ? 'btn-emerald' : ''}`}
-              onClick={() => setShowXray((v) => !v)}
-            >
-              구조 X-Ray {showXray ? 'ON' : 'OFF'}
-            </button>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => setLightboxOpen(true)}
+                title="스마트폰 카메라 과노출 방지용 밝은 풀스크린 스캔 모드"
+              >
+                <Maximize2 size={12} /> 카메라 스캔 확대
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${showXray ? 'btn-emerald' : ''}`}
+                onClick={() => setShowXray((v) => !v)}
+              >
+                구조 X-Ray {showXray ? 'ON' : 'OFF'}
+              </button>
+            </div>
           )}
         </div>
 
-        <div className="stage-box">
+        <div className="stage-box ae-safe">
           {frame ? (
             <canvas ref={canvasRef} className="q64-canvas" />
           ) : (
@@ -591,6 +608,35 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
           </>
         )}
       </div>
+
+      {/* Bright AE-Calibrated Fullscreen Scan Lightbox (prevents phone camera over-exposure in dark UI!) */}
+      {lightboxOpen && frame && (
+        <div className="lightbox-backdrop" onClick={() => setLightboxOpen(false)}>
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="lightbox-head">
+              <div>
+                <strong>
+                  Q64 카메라 스캔 라이트박스 ({frame.header.tier} · {frame.gridSize}×{frame.gridSize} · RS-
+                  {frame.header.ecc})
+                </strong>
+                <div style={{ fontSize: 11.5, color: '#475569' }}>
+                  밝은 무광 배경으로 스마트폰 자동노출(AE) 과노출·색 날림을 방지합니다.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setLightboxOpen(false)}
+              >
+                <X size={14} /> 닫기
+              </button>
+            </div>
+            <div className="lightbox-stage">
+              <canvas ref={lightboxCanvasRef} className="lightbox-canvas" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

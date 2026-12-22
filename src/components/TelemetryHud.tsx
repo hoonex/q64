@@ -244,14 +244,18 @@ export const TelemetryHud: React.FC<TelemetryHudProps> = ({
           </span>
         </div>
         <div className="stat-pill">
-          <span className="stat-label">RS 오류 복구</span>
-          <span className="stat-val">{telemetry.rsErrorsCorrected} B</span>
+          <span className="stat-label">RS 블록 / 오류</span>
+          <span className="stat-val">
+            {telemetry.rsBlocksRecovered}/{telemetry.rsBlocksTotal} · {telemetry.rsErrorsCorrected}B
+          </span>
         </div>
         <div className="stat-pill">
-          <span className="stat-label">Soft-Erasure 복구</span>
-          <span className={`stat-val ${telemetry.softErasureTriggered ? 'accent' : ''}`}>
-            {telemetry.rsErasuresCorrected} B
-            {telemetry.softErasureTriggered ? ' ⚡' : ''}
+          <span className="stat-label">Soft-Erasure / 보정</span>
+          <span className={`stat-val ${telemetry.softErasureTriggered || telemetry.adaptiveEqualizerUsed ? 'accent' : ''}`}>
+            {telemetry.rsErasuresCorrected}B
+            {telemetry.adaptiveEqualizerUsed ? ' · EQ' : ''}
+            {telemetry.deconvolutionUsed ? ' · 2D' : ''}
+            {telemetry.temporalFramesFused > 1 ? ` · ${telemetry.temporalFramesFused}F` : ''}
           </span>
         </div>
         <div className="stat-pill">

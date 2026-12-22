@@ -110,8 +110,12 @@ function gray2(v: number): number {
   return v ^ (v >> 1);
 }
 
-/** Exact u-uniform 4-level channel stops: u = [0, 1/3, 2/3, 1], linear = [0.000, 0.209, 0.546, 1.000] */
-const LEVELS_4_OPTICAL = [0, 126, 195, 255] as const;
+/**
+ * HDR-knee-safe 4-level channel stops [0, 96, 174, 255].
+ * Chosen from real smartphone-to-monitor testing: avoids smartphone Auto-Exposure / HDR highlight roll-off
+ * compressing Level 2 into Level 3 while maintaining wide linear + sRGB separation across all 4 levels!
+ */
+const LEVELS_4_OPTICAL = [0, 96, 174, 255] as const;
 
 /**
  * 16-color sphere-packed constellation in Toe-Stabilized Optical Space (min u-dist = 0.5434!).

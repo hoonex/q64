@@ -121,9 +121,13 @@ export interface DecodeTelemetry {
   confidenceMap: Float32Array;
   avgConfidence: number;
   rsBlocksTotal: number;
+  rsBlocksRecovered: number;
   rsErrorsCorrected: number;
   rsErasuresCorrected: number;
   softErasureTriggered: boolean;
+  adaptiveEqualizerUsed: boolean;
+  deconvolutionUsed: boolean;
+  temporalFramesFused: number;
   crcValid: boolean;
 }
 
