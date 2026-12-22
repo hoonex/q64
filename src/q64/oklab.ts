@@ -111,33 +111,36 @@ function gray2(v: number): number {
 }
 
 /**
- * HDR-knee-safe 4-level channel stops [0, 96, 174, 255].
- * Chosen from real smartphone-to-monitor testing: avoids smartphone Auto-Exposure / HDR highlight roll-off
- * compressing Level 2 into Level 3 while maintaining wide linear + sRGB separation across all 4 levels!
+ * HDR-knee-safe & glare-balanced 4-level channel stops [0, 114, 184, 255].
+ * Linear stops: [0.000, 0.168, 0.480, 1.000] — avoids smartphone HDR highlight roll-off above ~195
+ * while giving 45% more dark-level glare margin than [0, 96, 174, 255]!
  */
-const LEVELS_4_OPTICAL = [0, 96, 174, 255] as const;
+const LEVELS_4_OPTICAL = [0, 114, 184, 255] as const;
 
 /**
- * 16-color sphere-packed constellation in Toe-Stabilized Optical Space (min u-dist = 0.5434!).
- * Zero near-black color collapse under spotlight glare & camera ISO noise.
+ * Max-Chroma 12-Hue-Ring + 3-Neutral + 1-Deep-Emerald Q16 Constellation!
+ * Engineered directly from real smartphone-to-monitor Oklab telemetry:
+ *  - ZERO pale pastels that wash into White under camera AE/glare
+ *  - 12 maximum-saturation hues spaced 30 degrees apart around the gamut perimeter (where smartphone hue stays rock-solid!)
+ *  - 3 neutral axis stops (Black, MidGray 148, White) + 1 rich Deep Emerald anchor (0, 160, 70)
  */
 const RAW_Q16_COLORS: RGB[] = [
-  { r: 0, g: 0, b: 0 },
-  { r: 255, g: 255, b: 255 },
-  { r: 255, g: 0, b: 0 },
-  { r: 0, g: 255, b: 0 },
-  { r: 0, g: 0, b: 255 },
-  { r: 0, g: 255, b: 255 },
-  { r: 255, g: 0, b: 255 },
-  { r: 255, g: 255, b: 0 },
-  { r: 165, g: 165, b: 165 },
-  { r: 165, g: 0, b: 120 },
-  { r: 0, g: 165, b: 105 },
-  { r: 120, g: 255, b: 165 },
-  { r: 165, g: 210, b: 0 },
-  { r: 255, g: 165, b: 105 },
-  { r: 90, g: 165, b: 255 },
-  { r: 225, g: 165, b: 255 },
+  { r: 0, g: 0, b: 0 },       // Black
+  { r: 255, g: 255, b: 255 }, // White
+  { r: 148, g: 148, b: 148 }, // Mid Gray
+  { r: 255, g: 0, b: 0 },     // 0° Red
+  { r: 255, g: 158, b: 0 },   // 30° Orange
+  { r: 255, g: 255, b: 0 },   // 60° Yellow
+  { r: 158, g: 255, b: 0 },   // 90° Lime
+  { r: 0, g: 255, b: 0 },     // 120° Green
+  { r: 0, g: 255, b: 158 },   // 150° Spring
+  { r: 0, g: 255, b: 255 },   // 180° Cyan
+  { r: 0, g: 158, b: 255 },   // 210° Azure
+  { r: 0, g: 0, b: 255 },     // 240° Blue
+  { r: 158, g: 0, b: 255 },   // 270° Violet
+  { r: 255, g: 0, b: 255 },   // 300° Magenta
+  { r: 255, g: 0, b: 158 },   // 330° Rose
+  { r: 0, g: 160, b: 70 },    // Deep Emerald
 ];
 
 /**

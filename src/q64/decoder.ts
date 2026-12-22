@@ -416,7 +416,7 @@ function runMultiPassDecode(
   if (remaining === 0) return { remaining: 0, directConfidences: adap1.confidences };
 
   // Pass 2: 2D Neighbor ISI Deconvolution + Direct & Adaptive Equalizer (cancels lens PSF blur & pixel bleed!)
-  for (const alpha of [0.28, 0.48]) {
+  for (const alpha of [0.28, 0.48, 0.72]) {
     const prevRem = remaining;
     const decv = apply2DDeconvolution(gridR, gridG, gridB, N, layout.interleavedDataIndices, alpha);
     const symsD = new Uint8Array(M);

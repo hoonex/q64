@@ -135,41 +135,43 @@ export function getGridLayout(gridSize: GridSize): GridLayout {
     }
   }
 
-  // 3. Place Distributed 2x3 Micro-Pilot Calibration Patches
-  // Ensures uniform coverage across interior & edges with <2% area overhead
-  const step = N <= 64 ? 14 : N <= 112 ? 16 : N <= 176 ? 18 : 20;
+  // 3. Place Distributed 4x6 Bleed-Free Micro-Pilot Calibration Patches
+  // Each of the 6 anchors [K, W, G50; R, G, B] is a solid 2x2 cell block!
+  // Sampling dead-center of each 2x2 block eliminates neighbor PSF bleed (fixes real-camera over-saturation),
+  // while the internal 2x2 K|W and K/W|R/G crosshairs give razor-sharp +-0.90 cell sub-pixel lens-distortion tracking!
+  const step = N <= 64 ? 22 : N <= 112 ? 28 : N <= 176 ? 34 : 40;
   const rowStops: number[] = [];
-  for (let r = 9; r <= N - 11; r += step) {
+  for (let r = 9; r <= N - 13; r += step) {
     rowStops.push(r);
   }
-  const lastRowTarget = N - 11;
-  if (rowStops.length === 0 || lastRowTarget - rowStops[rowStops.length - 1] >= Math.floor(step * 0.6)) {
+  const lastRowTarget = N - 13;
+  if (rowStops.length === 0 || lastRowTarget - rowStops[rowStops.length - 1] >= Math.floor(step * 0.55)) {
     rowStops.push(lastRowTarget);
   }
 
   const colStops: number[] = [];
   colStops.push(2); // Left edge coverage
-  for (let c = 10; c <= N - 13; c += step) {
+  for (let c = 12; c <= N - 16; c += step) {
     colStops.push(c);
   }
-  const lastInteriorCol = N - 13;
+  const lastInteriorCol = N - 16;
   if (colStops[colStops.length - 1] < lastInteriorCol - Math.floor(step * 0.5)) {
     colStops.push(lastInteriorCol);
   }
-  colStops.push(N - 5); // Right edge coverage
+  colStops.push(N - 8); // Right edge coverage
 
   const pilots: PilotPatchSpec[] = [];
   let pilotCellCount = 0;
 
   const canPlacePilot = (tr: number, lc: number): boolean => {
-    if (tr < 1 || tr + 1 >= N - 1 || lc < 1 || lc + 2 >= N - 1) return false;
-    // Check 2x3 area is completely free (and keep 1-cell margin from finders/headers)
-    for (let r = tr - 1; r <= tr + 2; r++) {
-      for (let c = lc - 1; c <= lc + 3; c++) {
+    if (tr < 1 || tr + 3 >= N - 1 || lc < 1 || lc + 5 >= N - 1) return false;
+    // Check 4x6 area is completely free and keep 1-cell clearance from other pilots
+    for (let r = tr - 1; r <= tr + 4; r++) {
+      for (let c = lc - 1; c <= lc + 6; c++) {
         if (r < 0 || r >= N || c < 0 || c >= N) continue;
         const existing = roles[r * N + c];
         if (existing === ROLE_PILOT) return false;
-        if (r >= tr && r <= tr + 1 && c >= lc && c <= lc + 2 && existing !== ROLE_DATA) {
+        if (r >= tr && r <= tr + 3 && c >= lc && c <= lc + 5 && existing !== ROLE_DATA) {
           return false;
         }
       }
@@ -184,11 +186,11 @@ export function getGridLayout(gridSize: GridSize): GridLayout {
           id: pilots.length,
           topRow: r,
           leftCol: c,
-          centerRow: r + 1.0,
-          centerCol: c + 1.5,
+          centerRow: r + 2.0,
+          centerCol: c + 3.0,
         });
-        for (let dr = 0; dr < 2; dr++) {
-          for (let dc = 0; dc < 3; dc++) {
+        for (let dr = 0; dr < 4; dr++) {
+          for (let dc = 0; dc < 6; dc++) {
             setRole(r + dr, c + dc, ROLE_PILOT);
             pilotCellCount++;
           }
@@ -465,12 +467,17 @@ export function paintStructuralCells(
     cellColors[(N - HEADER_H + dr) * N + (layout.headerStartCol + dc)] = color;
   }
 
-  // Paint Distributed 2x3 Micro-Pilots (Black, White, MidGray / Red, Green, Blue)
+  // Paint Distributed 4x6 Bleed-Free Micro-Pilots (2x2 solid block per anchor: K, W, G50 / R, G, B)
   for (const p of layout.pilots) {
-    for (let dr = 0; dr < 2; dr++) {
-      for (let dc = 0; dc < 3; dc++) {
-        const anchorIdx = dr * 3 + dc;
-        cellColors[(p.topRow + dr) * N + (p.leftCol + dc)] = PILOT_ANCHOR_UINT32[anchorIdx];
+    for (let ar = 0; ar < 2; ar++) {
+      for (let ac = 0; ac < 3; ac++) {
+        const col = PILOT_ANCHOR_UINT32[ar * 3 + ac];
+        const r0 = p.topRow + ar * 2;
+        const c0 = p.leftCol + ac * 2;
+        cellColors[r0 * N + c0] = col;
+        cellColors[r0 * N + (c0 + 1)] = col;
+        cellColors[(r0 + 1) * N + c0] = col;
+        cellColors[(r0 + 1) * N + (c0 + 1)] = col;
       }
     }
   }

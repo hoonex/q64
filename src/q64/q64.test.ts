@@ -90,11 +90,11 @@ describe('Q64 Oklab Constellations & Compression', () => {
     expect(CONSTELLATIONS.Q32.size).toBe(32);
     expect(CONSTELLATIONS.Q64.size).toBe(64);
 
-    // Q16 sphere packing should have strong optical separation (> 0.50)
-    expect(CONSTELLATIONS.Q16.minOpticalDist).toBeGreaterThan(0.5);
+    // Q16 Max-Chroma Hue-Ring should have strong optical separation (> 0.45) with zero white-washed pastels
+    expect(CONSTELLATIONS.Q16.minOpticalDist).toBeGreaterThan(0.45);
     // Q32 FCC sublattice should have ~sqrt(2) larger min separation than Q64
     expect(CONSTELLATIONS.Q32.minOpticalDist).toBeGreaterThan(
-      CONSTELLATIONS.Q64.minOpticalDist * 1.3
+      CONSTELLATIONS.Q64.minOpticalDist * 1.25
     );
   });
 

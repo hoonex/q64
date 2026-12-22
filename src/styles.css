@@ -880,8 +880,23 @@ select.select-input:focus {
   align-items: center;
   gap: 2px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 8.5px;
   color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .pilot-row {
+    grid-template-columns: 60px 1fr;
+    gap: 6px;
+  }
+  .swatch-item {
+    font-size: 7.5px;
+    letter-spacing: -0.04em;
+  }
 }
 
 .swatch-box {

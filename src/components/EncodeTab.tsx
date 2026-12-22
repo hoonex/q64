@@ -63,7 +63,7 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
     mimeType: string;
   } | null>(null);
 
-  const [tier, setTier] = useState<ColorTier>('Q64');
+  const [tier, setTier] = useState<ColorTier>('Q16');
   const [ecc, setEcc] = useState<EccLevel>('M');
   const [gridMode, setGridMode] = useState<GridSize | 'auto'>('auto');
   const [compression, setCompression] = useState<CompressionMode>('auto');
@@ -516,7 +516,7 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
             <span>
               <strong style={{ color: '#38bdf8' }}>■ 파랑</strong> 4코너 파인더 (호모그래피) &nbsp;·&nbsp;
               <strong style={{ color: '#c084fc' }}>■ 보라</strong> 상/하단 이중 RS(32,16) 헤더 &nbsp;·&nbsp;
-              <strong style={{ color: '#34d399' }}>■ 초록</strong> 분산 2×3 마이크로 파일럿 (색역행렬 보정)
+              <strong style={{ color: '#34d399' }}>■ 초록</strong> 분산 4×6(2×2블록) 마이크로 파일럿 (무번짐 색역행렬 + 렌즈 메쉬 보정)
             </span>
           </div>
         )}

@@ -132,65 +132,75 @@ function makeIdentityTransform(pilot: PilotPatchSpec): LocalColorTransform {
 }
 
 /**
- * Fits local gamma + 3x4 inverse affine color matrix W from the 6 observed anchor samples.
+ * Estimates effective tone gamma from a single pilot patch's neutral ramp [Black, MidGray, White].
+ * Returns null if White is highlight-clipped (>= 250), because clipped highlights bias gamma upward!
+ */
+function estimatePatchGamma(obs: RGB[]): number | null {
+  const blackLum = luma(obs[0]);
+  const whiteLum = luma(obs[1]);
+  const midLum = luma(obs[2]);
+  const contrast = whiteLum - blackLum;
+  if (contrast <= 40 || whiteLum >= 250) return null;
+
+  const idealMidLinear = PILOT_ANCHOR_LINEAR[2][0];
+  const sb = Math.max(0.004, Math.min(0.92, blackLum / 255));
+  const sm = Math.max(sb + 0.01, Math.min(0.96, midLum / 255));
+  const sw = Math.max(sm + 0.01, Math.min(0.995, whiteLum / 255));
+
+  const evalRatio = (g: number) => {
+    const yb = Math.pow(sb, g);
+    const ym = Math.pow(sm, g);
+    const yw = Math.pow(sw, g);
+    return (ym - yb) / Math.max(1e-6, yw - yb);
+  };
+
+  let lo = 1.25;
+  let hi = 3.2;
+  if (evalRatio(lo) <= idealMidLinear) return lo;
+  if (evalRatio(hi) >= idealMidLinear) return hi;
+  for (let it = 0; it < 14; it++) {
+    const midG = 0.5 * (lo + hi);
+    if (evalRatio(midG) > idealMidLinear) lo = midG;
+    else hi = midG;
+  }
+  return 0.5 * (lo + hi);
+}
+
+/**
+ * Fits local 3x4 inverse affine color matrix W from the 6 observed anchor samples using the clean global gamma.
+ * Downweights highlight-clipped anchors (White >= 252 under glare) so local affine inversion never skews!
  */
 function fitLocalPatchTransform(
   pilot: PilotPatchSpec,
   obs: RGB[],
   shiftX: number,
-  shiftY: number
+  shiftY: number,
+  gamma: number
 ): LocalColorTransform {
   const blackLum = luma(obs[0]);
   const whiteLum = luma(obs[1]);
-  const midLum = luma(obs[2]);
   const contrast = whiteLum - blackLum;
 
-  // Exact glare-aware local gamma estimation via 1D monotonic bisection!
-  // Solves: (mid^g - black^g) / (white^g - black^g) = idealMidLinear (0.246201)
-  // Unlike naive linear ratio, this accounts for additive spotlight glare offset `b` accurately!
-  const idealMidLinear = PILOT_ANCHOR_LINEAR[2][0];
-  let gamma = 2.2;
-  if (contrast > 30) {
-    const sb = Math.max(0.004, Math.min(0.95, blackLum / 255));
-    const sm = Math.max(sb + 0.01, Math.min(0.98, midLum / 255));
-    const sw = Math.max(sm + 0.01, Math.min(1.0, whiteLum / 255));
-    const evalRatio = (g: number) => {
-      const yb = Math.pow(sb, g);
-      const ym = Math.pow(sm, g);
-      const yw = Math.pow(sw, g);
-      return (ym - yb) / Math.max(1e-6, yw - yb);
-    };
-    let lo = 1.1;
-    let hi = 3.8;
-    // evalRatio(g) strictly decreases as g increases
-    if (evalRatio(lo) <= idealMidLinear) {
-      gamma = lo;
-    } else if (evalRatio(hi) >= idealMidLinear) {
-      gamma = hi;
-    } else {
-      for (let it = 0; it < 14; it++) {
-        const midG = 0.5 * (lo + hi);
-        if (evalRatio(midG) > idealMidLinear) lo = midG;
-        else hi = midG;
-      }
-      gamma = 0.5 * (lo + hi);
-    }
-  }
-
-  // Linearize all 6 observed anchors
+  // Linearize all 6 observed anchors using global camera/display gamma
   const Y: [number, number, number, number][] = obs.map((c) => {
     const [r, g, b] = applyGammaLinear(c, gamma);
     return [r, g, b, 1.0];
   });
 
-  // Build 4x4 normal matrix (Y^T * Y + lambda * I)
+  // Downweight saturated/clipped anchor (e.g., White clipped at 255 under strong glare)
+  const weights = obs.map((c, idx) => {
+    if (idx === 1 && (c.r >= 252 || c.g >= 252 || c.b >= 252)) return 0.35;
+    return 1.0;
+  });
+
+  // Build weighted 4x4 normal matrix (Y^T * W_diag * Y + lambda * I)
   const lambda = 5e-4;
   const YtY = new Float64Array(16);
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 4; j++) {
       let s = 0;
       for (let k = 0; k < 6; k++) {
-        s += Y[k][i] * Y[k][j];
+        s += weights[k] * Y[k][i] * Y[k][j];
       }
       if (i === j) s += lambda;
       YtY[i * 4 + j] = s;
@@ -205,7 +215,7 @@ function fitLocalPatchTransform(
     for (let i = 0; i < 4; i++) {
       let s = 0;
       for (let k = 0; k < 6; k++) {
-        s += Y[k][i] * PILOT_ANCHOR_LINEAR[k][ch];
+        s += weights[k] * Y[k][i] * PILOT_ANCHOR_LINEAR[k][ch];
       }
       YtX[i] = s;
     }
@@ -272,59 +282,136 @@ function fitLocalPatchTransform(
 }
 
 /**
- * Local sub-pixel micro-registration around a 2x3 pilot patch.
- * Nudges sampling by small (dx, dy) offsets to maximize Black/White & RGB purity,
- * compensating for lens barrel distortion and curved paper!
+ * Blur-Invariant 50%-Midpoint Step-Edge Zero-Crossing Sub-Pixel Registration (+-0.85 cells).
+ *
+ * Mathematical property: a symmetric lens PSF blur of ANY sigma NEVER shifts the 50% midpoint
+ * of a step edge between two solid 2x2 blocks!
+ *  - Horizontal shift dx is solved independently from BOTH (Black|White) luma edge AND (Red|Green) chroma edge.
+ *  - Vertical shift dy is solved independently from BOTH (Black|Red) R-channel edge AND (White|Green) B-channel edge.
+ *  - Then all 6 calibration anchors are sampled dead-center inside their 2x2 solid blocks (zero neighbor bleed!).
  */
+function findZeroCrossing(
+  fn: (t: number) => number,
+  loVal: number,
+  hiVal: number,
+  maxRange = 0.85
+): number | null {
+  const span = hiVal - loVal;
+  if (Math.abs(span) < 32) return null;
+  const mid = 0.5 * (loVal + hiVal);
+  const steps = 9; // [-0.85 .. +0.85] step ~0.2125
+  const ts: number[] = [];
+  const vs: number[] = [];
+  for (let i = 0; i < steps; i++) {
+    const t = -maxRange + (2 * maxRange * i) / (steps - 1);
+    ts.push(t);
+    vs.push(fn(t) - mid);
+  }
+  // Find the crossing closest to t = 0 with the expected monotonic sign
+  const wantInc = span > 0;
+  let bestT: number | null = null;
+  let bestAbs = Infinity;
+  for (let i = 0; i < steps - 1; i++) {
+    const v0 = vs[i];
+    const v1 = vs[i + 1];
+    const crosses = wantInc ? v0 <= 0 && v1 >= 0 : v0 >= 0 && v1 <= 0;
+    if (crosses) {
+      const denom = v1 - v0;
+      const frac = Math.abs(denom) > 1e-6 ? -v0 / denom : 0.5;
+      const tCross = ts[i] + frac * (ts[i + 1] - ts[i]);
+      if (Math.abs(tCross) < bestAbs) {
+        bestAbs = Math.abs(tCross);
+        bestT = tCross;
+      }
+    }
+  }
+  return bestT;
+}
+
 function samplePilotWithMicroRegistration(
   pilot: PilotPatchSpec,
   sampler: CellSampler,
   enableSubpixelRefinement: boolean
 ): { obs: RGB[]; shiftX: number; shiftY: number } {
-  const sampleAt = (dx: number, dy: number): RGB[] => {
+  const sampleCentersAt = (dx: number, dy: number): RGB[] => {
     const out: RGB[] = new Array(6);
-    for (let dr = 0; dr < 2; dr++) {
-      for (let dc = 0; dc < 3; dc++) {
-        out[dr * 3 + dc] = sampler(pilot.topRow + dr + 0.5 + dy, pilot.leftCol + dc + 0.5 + dx);
+    for (let ar = 0; ar < 2; ar++) {
+      for (let ac = 0; ac < 3; ac++) {
+        out[ar * 3 + ac] = sampler(
+          pilot.topRow + ar * 2 + 1.0 + dy,
+          pilot.leftCol + ac * 2 + 1.0 + dx
+        );
       }
     }
     return out;
   };
 
-  const scorePatch = (obs: RGB[]): number => {
-    const bw = luma(obs[1]) - luma(obs[0]);
-    const rPur = obs[3].r - 0.5 * (obs[3].g + obs[3].b);
-    const gPur = obs[4].g - 0.5 * (obs[4].r + obs[4].b);
-    const bPur = obs[5].b - 0.5 * (obs[5].r + obs[5].g);
-    return bw + 0.4 * (rPur + gPur + bPur);
-  };
-
-  let bestDx = 0;
-  let bestDy = 0;
-  let bestObs = sampleAt(0, 0);
+  const baseObs = sampleCentersAt(0, 0);
   if (!enableSubpixelRefinement) {
-    return { obs: bestObs, shiftX: 0, shiftY: 0 };
+    return { obs: baseObs, shiftX: 0, shiftY: 0 };
   }
 
-  let bestScore = scorePatch(bestObs);
-  const offsets = [-0.28, -0.14, 0, 0.14, 0.28];
-  for (const dy of offsets) {
-    for (const dx of offsets) {
-      if (dx === 0 && dy === 0) continue;
-      const cand = sampleAt(dx, dy);
-      const s = scorePatch(cand);
-      // Slight regularization toward (0,0) to prevent jitter on clean frames
-      const regScore = s - 6 * (dx * dx + dy * dy);
-      if (regScore > bestScore + 1.5) {
-        bestScore = regScore;
-        bestObs = cand;
-        bestDx = dx;
-        bestDy = dy;
-      }
-    }
+  // Only refine when the pilot patch itself isn't totally occluded
+  const baseContrast = luma(baseObs[1]) - luma(baseObs[0]);
+  if (baseContrast < 35) {
+    return { obs: baseObs, shiftX: 0, shiftY: 0 };
   }
 
-  return { obs: bestObs, shiftX: bestDx, shiftY: bestDy };
+  // Horizontal dx from Edge 1: Black (left 2x2) -> White (mid 2x2) across col = leftCol + 2.0
+  const dx1 = findZeroCrossing(
+    (t) => luma(sampler(pilot.topRow + 1.0, pilot.leftCol + 2.0 + t)),
+    luma(baseObs[0]),
+    luma(baseObs[1])
+  );
+  // Horizontal dx from Edge 2: Red (left 2x2) -> Green (mid 2x2) on (G - R) across col = leftCol + 2.0
+  const dx2 = findZeroCrossing(
+    (t) => {
+      const c = sampler(pilot.topRow + 3.0, pilot.leftCol + 2.0 + t);
+      return c.g - c.r;
+    },
+    baseObs[3].g - baseObs[3].r,
+    baseObs[4].g - baseObs[4].r
+  );
+
+  let shiftX = 0;
+  if (dx1 !== null && dx2 !== null && Math.abs(dx1 - dx2) < 0.55) {
+    shiftX = 0.5 * (dx1 + dx2);
+  } else if (dx1 !== null) {
+    shiftX = dx1 * 0.7;
+  } else if (dx2 !== null) {
+    shiftX = dx2 * 0.7;
+  }
+
+  // Vertical dy from Edge 1: Black (top 2x2) -> Red (bot 2x2) on R channel across row = topRow + 2.0
+  const dy1 = findZeroCrossing(
+    (t) => sampler(pilot.topRow + 2.0 + t, pilot.leftCol + 1.0 + shiftX).r,
+    baseObs[0].r,
+    baseObs[3].r
+  );
+  // Vertical dy from Edge 2: White (top 2x2) -> Green (bot 2x2) on (R + B)/2 across row = topRow + 2.0
+  const dy2 = findZeroCrossing(
+    (t) => {
+      const c = sampler(pilot.topRow + 2.0 + t, pilot.leftCol + 3.0 + shiftX);
+      return 0.5 * (c.r + c.b);
+    },
+    0.5 * (baseObs[1].r + baseObs[1].b),
+    0.5 * (baseObs[4].r + baseObs[4].b)
+  );
+
+  let shiftY = 0;
+  if (dy1 !== null && dy2 !== null && Math.abs(dy1 - dy2) < 0.55) {
+    shiftY = 0.5 * (dy1 + dy2);
+  } else if (dy1 !== null) {
+    shiftY = dy1 * 0.7;
+  } else if (dy2 !== null) {
+    shiftY = dy2 * 0.7;
+  }
+
+  // Clamp cleanly and re-sample exact 2x2 anchor centers at (shiftX, shiftY)
+  shiftX = Math.max(-0.85, Math.min(0.85, shiftX));
+  shiftY = Math.max(-0.85, Math.min(0.85, shiftY));
+
+  return { obs: sampleCentersAt(shiftX, shiftY), shiftX, shiftY };
 }
 
 /**
@@ -338,13 +425,27 @@ export function buildCalibrationField(
   const patches: LocalColorTransform[] = [];
   const healthyPatches: LocalColorTransform[] = [];
 
+  // Stage 1: Sample all micro-pilots with sub-pixel zero-crossing registration & gather unclipped gamma estimates
+  const rawSamples: { pilot: PilotPatchSpec; obs: RGB[]; shiftX: number; shiftY: number }[] = [];
+  const gammas: number[] = [];
+
   for (const pilot of layout.pilots) {
-    const { obs, shiftX, shiftY } = samplePilotWithMicroRegistration(
-      pilot,
-      sampler,
-      enableSubpixelRefinement
-    );
-    const patch = fitLocalPatchTransform(pilot, obs, shiftX, shiftY);
+    const s = samplePilotWithMicroRegistration(pilot, sampler, enableSubpixelRefinement);
+    rawSamples.push({ pilot, ...s });
+    const g = estimatePatchGamma(s.obs);
+    if (g !== null) gammas.push(g);
+  }
+
+  // Sensor/display gamma is a global frame property: use median across unclipped patches (immune to glare clipping!)
+  let globalGamma = 2.2;
+  if (gammas.length > 0) {
+    gammas.sort((a, b) => a - b);
+    globalGamma = gammas[Math.floor(gammas.length / 2)];
+  }
+
+  // Stage 2: Fit local spatially-varying 3x4 affine color inverse matrices using clean globalGamma
+  for (const s of rawSamples) {
+    const patch = fitLocalPatchTransform(s.pilot, s.obs, s.shiftX, s.shiftY, globalGamma);
     patches.push(patch);
     if (patch.healthy) {
       healthyPatches.push(patch);
@@ -438,7 +539,7 @@ export function calibrateCellColor(
   let shiftY = 0;
   let gamma = 0;
   const W = new Float64Array(12);
-  const smoothingSq = 28; // Prevents sharp ringing near single noisy pilots
+  const smoothingSq = 10; // Tight local tracking of wide-angle lens barrel distortion + local glare peaks
 
   for (let i = 0; i < healthy.length; i++) {
     const p = healthy[i];
