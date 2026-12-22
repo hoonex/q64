@@ -63,57 +63,110 @@ function approxSameGridQrBytes(gridSize: GridSize): number {
   return table[gridSize];
 }
 
-/** Synthesizes a real ~6.5 KB colorful JPEG image that CANNOT fit in any standard QR code (max 2.95 KB)! */
-function createEmbeddedDemoJpeg(): { bytes: Uint8Array; filename: string; mimeType: string } {
+/**
+ * Synthesizes a rich high-detail real color JPEG photo tuned to a target byte size (21 KB or 35 KB)
+ * — strictly incompressible by Deflate and physically IMPOSSIBLE for standard QR (2.95 KB) OR Cimbar (~9.8 KB)!
+ */
+function createHighCapDemoJpeg(targetKb: 22 | 36): {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+} {
+  const is36 = targetKb === 36;
+  const W = is36 ? 480 : 360;
+  const H = is36 ? 340 : 260;
   const c = document.createElement('canvas');
-  c.width = 180;
-  c.height = 135;
+  c.width = W;
+  c.height = H;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 180, 135);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.45, '#1d4ed8');
-  grad.addColorStop(0.75, '#ec4899');
-  grad.addColorStop(1, '#f59e0b');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 180, 135);
 
-  // Crisp sunset mountains + sun + Q64 emblem
-  ctx.fillStyle = '#fde047';
+  // Rich aurora sky + sunset ocean + detailed geometric prism city
+  const sky = ctx.createLinearGradient(0, 0, W, H);
+  sky.addColorStop(0, '#090d1e');
+  sky.addColorStop(0.35, '#1e3a8a');
+  sky.addColorStop(0.68, '#be185d');
+  sky.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Glowing sun & reflections
+  const sunR = is36 ? 44 : 34;
+  ctx.fillStyle = '#fef08a';
   ctx.beginPath();
-  ctx.arc(132, 42, 22, 0, Math.PI * 2);
+  ctx.arc(W * 0.72, H * 0.28, sunR, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#1e1b4b';
-  ctx.beginPath();
-  ctx.moveTo(0, 135);
-  ctx.lineTo(48, 62);
-  ctx.lineTo(96, 108);
-  ctx.lineTo(138, 72);
-  ctx.lineTo(180, 118);
-  ctx.lineTo(180, 135);
-  ctx.closePath();
-  ctx.fill();
+  // Layered mountains + crisp wireframe grid horizon
+  const drawRange = (yBase: number, amp: number, seed: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 12) {
+      const y =
+        yBase -
+        Math.abs(Math.sin((x + seed) * 0.022) * amp + Math.cos((x - seed) * 0.055) * (amp * 0.45));
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawRange(H * 0.72, H * 0.24, 10, '#312e81');
+  drawRange(H * 0.84, H * 0.16, 85, '#1e1b4b');
+  drawRange(H * 0.94, H * 0.09, 170, '#0f172a');
 
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.font = 'bold 18px monospace';
-  ctx.fillText('Q64 PHOTO', 14, 30);
-  ctx.font = '11px monospace';
-  ctx.fillText('7KB JPEG · QR IMPOSSIBLE', 14, 48);
-
-  // Add subtle starry speckles so JPEG stays authentically ~6.5-7.5 KB incompressible!
-  for (let i = 0; i < 160; i++) {
-    const x = (i * 73 + 19) % 180;
-    const y = (i * 41 + 7) % 135;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.55)' : 'rgba(56,189,248,0.45)';
-    ctx.fillRect(x, y, 2, 2);
+  // Fine starry texture + prism mosaic badge so JPEG stays authentically ~targetKb
+  let s = is36 ? 0x64360001 : 0x64220001;
+  const rng = () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+  const dotCount = is36 ? 2600 : 1400;
+  for (let i = 0; i < dotCount; i++) {
+    const x = rng() * W;
+    const y = rng() * H;
+    const r = 1 + rng() * 2.2;
+    ctx.fillStyle = `hsla(${Math.floor(rng() * 360)}, 90%, 72%, 0.42)`;
+    ctx.fillRect(x, y, r, r);
   }
 
-  const dataUrl = c.toDataURL('image/jpeg', 0.86);
-  const b64 = dataUrl.split(',')[1];
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return { bytes, filename: 'q64-offline-photo.jpg', mimeType: 'image/jpeg' };
+  ctx.fillStyle = 'rgba(10, 14, 24, 0.72)';
+  ctx.fillRect(16, 16, W - 32, 62);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(16, 16, W - 32, 62);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${is36 ? 22 : 18}px monospace`;
+  ctx.fillText(`Q64 // ${targetKb} KB OFFLINE PHOTO`, 28, 44);
+  ctx.fillStyle = '#34d399';
+  ctx.font = `bold ${is36 ? 14 : 12}px monospace`;
+  ctx.fillText(
+    is36
+      ? '3.7x CIMBAR LIMIT · 12.2x QR v40 LIMIT · 100% SINGLE IMAGE'
+      : '2.3x CIMBAR LIMIT · 7.5x QR v40 LIMIT · 100% SINGLE IMAGE',
+    28,
+    66
+  );
+
+  // Tune JPEG quality cleanly to land right near targetKb (20-23 KB or 34-37 KB)
+  const targetBytes = targetKb * 1024;
+  let bestBytes = new Uint8Array(0);
+  for (const q of [0.92, 0.86, 0.78, 0.7, 0.62]) {
+    const dataUrl = c.toDataURL('image/jpeg', q);
+    const bin = atob(dataUrl.split(',')[1]);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    bestBytes = arr;
+    if (arr.length <= targetBytes) break;
+  }
+
+  return {
+    bytes: bestBytes,
+    filename: `q64-photo-${targetKb}kb.jpg`,
+    mimeType: 'image/jpeg',
+  };
 }
 
 function formatBytes(bytes: number): string {
@@ -225,7 +278,7 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
       }
     }
     if (lightboxOpen && lightboxCanvasRef.current && frame) {
-      renderQ64ToCanvas(frame, lightboxCanvasRef.current, Math.max(760, frame.gridSize * 8), 5);
+      renderQ64ToCanvas(frame, lightboxCanvasRef.current, Math.max(960, frame.gridSize * 5), 5);
     }
   }, [frame, showXray, lightboxOpen]);
 
@@ -342,17 +395,36 @@ export const EncodeTab: React.FC<EncodeTabProps> = ({
               className="preset-chip"
               style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#a7f3d0' }}
               onClick={() => {
-                const photo = createEmbeddedDemoJpeg();
-                setLoadedFile(photo);
-                setInputMode('file');
+                const photo = createHighCapDemoJpeg(22);
+                setTier('Q16');
+                setEcc('L');
                 setGridMode('auto');
                 setCompression('auto');
+                setLoadedFile(photo);
+                setInputMode('file');
               }}
             >
-              <span>실제 컬러 사진 (~7 KB · QR 불가!)</span>
+              <span>22 KB 실제 사진 (Cimbar 2.3×)</span>
               <span className="chip-tag" style={{ background: 'var(--emerald-dim)', color: 'var(--emerald)' }}>
-                JPEG
+                Q16
               </span>
+            </button>
+            <button
+              type="button"
+              className="preset-chip"
+              style={{ borderColor: 'rgba(56,189,248,0.55)', color: '#bae6fd' }}
+              onClick={() => {
+                const photo = createHighCapDemoJpeg(36);
+                setTier('Q64');
+                setEcc('L');
+                setGridMode(256);
+                setCompression('auto');
+                setLoadedFile(photo);
+                setInputMode('file');
+              }}
+            >
+              <span>36 KB 초대형 사진 (Cimbar 3.7×)</span>
+              <span className="chip-tag">Q64</span>
             </button>
             {SHOWCASE_PRESETS.map((p) => (
               <button

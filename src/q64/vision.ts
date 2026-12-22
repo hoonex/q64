@@ -765,80 +765,85 @@ function refineFinderOnFullRes(img: RawImage, cx: number, cy: number, mod: numbe
 
 /**
  * Locks exact homography, rotation (0/90/180/270), and gridSize by verifying the RS-protected Q64 header.
- * Two-stage speed+precision architecture:
- *  - Stage 1: Fast finder scan on downscaled frame (~680px, ~10ms even for 1080p/4K!)
- *  - Stage 2: Re-project & sub-pixel refine corners onto FULL NATIVE resolution so cell sampling has 0 downscale blur!
+ * Adaptive multi-scale detection:
+ *  - Pass A: Fast finder scan at 720px (~10ms for live 1080p video & 48x48..160x160 codes)
+ *  - Pass B: High-res finder scan at 1440px (automatically unlocks ultra-dense 192x192..256x256 22KB-42KB codes on 12MP photos!)
+ *  - Both passes re-project & sub-pixel refine corners onto FULL NATIVE resolution (up to 4000px!) for zero downscale blur.
  */
 export function lockQ64Geometry(img: RawImage): LockedGeometry | null {
-  const { small, scaleX, scaleY } = downscaleForFinderScan(img, 720);
-  const rawQuads = detectFinderQuads(small);
-  if (rawQuads.length === 0) return null;
+  const longest = Math.max(img.width, img.height);
+  const scanDims = longest > 1100 ? [720, 1440] : [720];
 
-  const avgScale = (scaleX + scaleY) * 0.5;
-  const quads =
-    avgScale === 1
-      ? rawQuads
-      : rawQuads.map((q) => {
-          const fullMod = q.avgModuleSize * avgScale;
-          const scaled: [Point2D, Point2D, Point2D, Point2D] = [
-            refineFinderOnFullRes(img, q.corners[0].x * scaleX, q.corners[0].y * scaleY, fullMod),
-            refineFinderOnFullRes(img, q.corners[1].x * scaleX, q.corners[1].y * scaleY, fullMod),
-            refineFinderOnFullRes(img, q.corners[2].x * scaleX, q.corners[2].y * scaleY, fullMod),
-            refineFinderOnFullRes(img, q.corners[3].x * scaleX, q.corners[3].y * scaleY, fullMod),
-          ];
-          return { corners: scaled, avgModuleSize: fullMod };
-        });
+  for (const scanDim of scanDims) {
+    const { small, scaleX, scaleY } = downscaleForFinderScan(img, scanDim);
+    const rawQuads = detectFinderQuads(small);
+    if (rawQuads.length === 0) continue;
 
-  for (const quad of quads) {
-    const [p0, p1, p2, p3] = quad.corners;
-    const avgSide = (dist(p0, p1) + dist(p1, p2) + dist(p2, p3) + dist(p3, p0)) / 4;
-    const estN = avgSide / Math.max(1, quad.avgModuleSize) + 7;
+    const avgScale = (scaleX + scaleY) * 0.5;
+    const quads =
+      avgScale === 1
+        ? rawQuads
+        : rawQuads.map((q) => {
+            const fullMod = q.avgModuleSize * avgScale;
+            const scaled: [Point2D, Point2D, Point2D, Point2D] = [
+              refineFinderOnFullRes(img, q.corners[0].x * scaleX, q.corners[0].y * scaleY, fullMod),
+              refineFinderOnFullRes(img, q.corners[1].x * scaleX, q.corners[1].y * scaleY, fullMod),
+              refineFinderOnFullRes(img, q.corners[2].x * scaleX, q.corners[2].y * scaleY, fullMod),
+              refineFinderOnFullRes(img, q.corners[3].x * scaleX, q.corners[3].y * scaleY, fullMod),
+            ];
+            return { corners: scaled, avgModuleSize: fullMod };
+          });
 
-    // Prioritize valid grid sizes closest to estN
-    const orderedSizes = [...VALID_GRID_SIZES].sort(
-      (a, b) => Math.abs(a - estN) - Math.abs(b - estN)
-    );
+    for (const quad of quads) {
+      const [p0, p1, p2, p3] = quad.corners;
+      const avgSide = (dist(p0, p1) + dist(p1, p2) + dist(p2, p3) + dist(p3, p0)) / 4;
+      const estN = avgSide / Math.max(1, quad.avgModuleSize) + 7;
 
-    for (const N of orderedSizes) {
-      const canonical: [Point2D, Point2D, Point2D, Point2D] = [
-        { x: 3.5, y: 3.5 },
-        { x: N - 3.5, y: 3.5 },
-        { x: N - 3.5, y: N - 3.5 },
-        { x: 3.5, y: N - 3.5 },
-      ];
+      const orderedSizes = [...VALID_GRID_SIZES].sort(
+        (a, b) => Math.abs(a - estN) - Math.abs(b - estN)
+      );
 
-      for (let rot = 0; rot < 4; rot++) {
-        const rotatedCorners: [Point2D, Point2D, Point2D, Point2D] = [
-          quad.corners[rot % 4],
-          quad.corners[(rot + 1) % 4],
-          quad.corners[(rot + 2) % 4],
-          quad.corners[(rot + 3) % 4],
+      for (const N of orderedSizes) {
+        const canonical: [Point2D, Point2D, Point2D, Point2D] = [
+          { x: 3.5, y: 3.5 },
+          { x: N - 3.5, y: 3.5 },
+          { x: N - 3.5, y: N - 3.5 },
+          { x: 3.5, y: N - 3.5 },
         ];
-        const H = computeHomography(canonical, rotatedCorners);
-        if (!H) continue;
 
-        const prim = sampleAndDecodeHeader(img, H, N, false);
-        if (prim.ok) {
-          return {
-            header: prim.header,
-            homography: H,
-            corners: rotatedCorners,
-            rotationDeg: ((rot * 90) % 360) as 0 | 90 | 180 | 270,
-            headerSource: 'primary',
-            headerErrorsCorrected: prim.errorsCorrected,
-          };
-        }
+        for (let rot = 0; rot < 4; rot++) {
+          const rotatedCorners: [Point2D, Point2D, Point2D, Point2D] = [
+            quad.corners[rot % 4],
+            quad.corners[(rot + 1) % 4],
+            quad.corners[(rot + 2) % 4],
+            quad.corners[(rot + 3) % 4],
+          ];
+          const H = computeHomography(canonical, rotatedCorners);
+          if (!H) continue;
 
-        const mir = sampleAndDecodeHeader(img, H, N, true);
-        if (mir.ok) {
-          return {
-            header: mir.header,
-            homography: H,
-            corners: rotatedCorners,
-            rotationDeg: ((rot * 90) % 360) as 0 | 90 | 180 | 270,
-            headerSource: 'mirror',
-            headerErrorsCorrected: mir.errorsCorrected,
-          };
+          const prim = sampleAndDecodeHeader(img, H, N, false);
+          if (prim.ok) {
+            return {
+              header: prim.header,
+              homography: H,
+              corners: rotatedCorners,
+              rotationDeg: ((rot * 90) % 360) as 0 | 90 | 180 | 270,
+              headerSource: 'primary',
+              headerErrorsCorrected: prim.errorsCorrected,
+            };
+          }
+
+          const mir = sampleAndDecodeHeader(img, H, N, true);
+          if (mir.ok) {
+            return {
+              header: mir.header,
+              homography: H,
+              corners: rotatedCorners,
+              rotationDeg: ((rot * 90) % 360) as 0 | 90 | 180 | 270,
+              headerSource: 'mirror',
+              headerErrorsCorrected: mir.errorsCorrected,
+            };
+          }
         }
       }
     }

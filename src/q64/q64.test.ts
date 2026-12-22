@@ -388,4 +388,30 @@ describe('Q64 Showcase & Extreme Single-Frame Breakthrough', () => {
       expect(finalRes.payload.text).toBe(text);
     }
   });
+
+  it('decodes a 22 KB pure incompressible binary (2.3x Cimbar / 7.5x QR!) under smartphone photo stress on 256x256 Q16!', () => {
+    const photo22k = new Uint8Array(22500);
+    let s = 0x22640199;
+    for (let i = 0; i < photo22k.length; i++) {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      photo22k[i] = s & 0xff;
+    }
+    const frame = encodeStaticFile(photo22k, 'photo-22kb.jpg', 'image/jpeg', {
+      tier: 'Q16',
+      ecc: 'M',
+      gridSize: 256,
+      compression: 'none',
+    });
+    // Render at ~1600px (equivalent to a 12MP phone shot cropped/framed on the code) + apply smartphone stress!
+    const cleanImg = renderQ64ToImageData(frame, 6, 5);
+    const phone = STRESS_PRESETS.find((p) => p.id === 'phone-screen')!;
+    const stressed = applyOpticalChannelStress(cleanImg, phone.params, 2244);
+    const decoded = decodeQ64ImageData(stressed);
+    expect(decoded.ok, `22KB Q16 phone-photo decode failed: ${decoded.error}`).toBe(true);
+    if (decoded.payload?.kind === 'file') {
+      expect(decoded.payload.bytes).toEqual(photo22k);
+    }
+  });
 });

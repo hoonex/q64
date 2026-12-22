@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Aperture,
   Camera,
   CameraOff,
   Check,
@@ -61,6 +62,8 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const shutterInputRef = useRef<HTMLInputElement | null>(null);
+  const [capturingHighRes, setCapturingHighRes] = useState(false);
 
   const drawCornersOnCanvas = (
     canvas: HTMLCanvasElement,
@@ -267,12 +270,13 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
     };
   }, [cameraActive, processRawImage, stopCamera]);
 
-  const decodeUploadedImage = useCallback(
-    (file: File) => {
+  const decodeBlobOrFile = useCallback(
+    (file: Blob) => {
       const img = new Image();
       const url = URL.createObjectURL(file);
       img.onload = () => {
-        const maxDim = 1400;
+        // Keep up to 3200px native resolution so 12MP smartphone photos preserve ~11 px/cell on 256x256 (36-42 KB) codes!
+        const maxDim = 3200;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const w = Math.round(img.width * scale);
         const h = Math.round(img.height * scale);
@@ -283,14 +287,49 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
         if (ctx) {
           ctx.drawImage(img, 0, 0, w, h);
           const imgData = ctx.getImageData(0, 0, w, h);
-          processRawImage({ data: imgData.data, width: w, height: h }, true);
+          processRawImage({ data: imgData.data, width: w, height: h }, true, false);
         }
         URL.revokeObjectURL(url);
+        setCapturingHighRes(false);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setCapturingHighRes(false);
       };
       img.src = url;
     },
     [processRawImage]
   );
+
+  const decodeUploadedImage = decodeBlobOrFile;
+
+  /**
+   * 12MP High-Resolution Still Photo Capture for 22-42 KB ultra-dense (208x208..256x256) Q64 codes!
+   * Uses ImageCapture.takePhoto() directly on Android Chrome live stream, or opens native camera shutter.
+   */
+  const captureHighResPhoto = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    const ImageCaptureCtor = (
+      window as unknown as {
+        ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> };
+      }
+    ).ImageCapture;
+
+    if (track && ImageCaptureCtor) {
+      setCapturingHighRes(true);
+      try {
+        const ic = new ImageCaptureCtor(track);
+        const blob = await ic.takePhoto();
+        stopCamera();
+        decodeBlobOrFile(blob);
+        return;
+      } catch {
+        setCapturingHighRes(false);
+      }
+    }
+    // Fallback: native OS rear camera 12MP shutter (works on iOS Safari & Android Chrome!)
+    shutterInputRef.current?.click();
+  };
 
   // Support Ctrl+V image paste anywhere on Decode tab
   useEffect(() => {
@@ -340,13 +379,38 @@ export const DecodeTab: React.FC<DecodeTabProps> = ({ incomingImage, onConsumeIn
           <div className="btn-row">
             {!cameraActive ? (
               <button type="button" className="btn btn-primary btn-sm" onClick={startCamera}>
-                <Camera size={13} /> 실시간 카메라 스캔
+                <Camera size={13} /> 실시간 스캔
               </button>
             ) : (
               <button type="button" className="btn btn-crimson btn-sm" onClick={stopCamera}>
-                <CameraOff size={13} /> 카메라 정지
+                <CameraOff size={13} /> 정지
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn-emerald btn-sm"
+              disabled={capturingHighRes}
+              onClick={() => void captureHighResPhoto()}
+              title="12MP 고화질 사진 셔터로 22~42 KB 초고밀도(224×224 / 256×256) 코드를 선명하게 스캔합니다"
+            >
+              <Aperture size={13} /> {capturingHighRes ? '촬영 중...' : '12MP 초고화질 스냅'}
+            </button>
+            <input
+              ref={shutterInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  stopCamera();
+                  setCapturingHighRes(true);
+                  decodeBlobOrFile(f);
+                }
+                e.target.value = '';
+              }}
+            />
           </div>
         </div>
 
